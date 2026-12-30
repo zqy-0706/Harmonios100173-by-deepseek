@@ -1,0 +1,51 @@
+1001703 hardening validation evidence (remote HoKit HDC 172.16.121.131:12345)
+Date: 2026-12-30 17:27-17:32 CST
+
+Artifacts:
+- unsigned HAP: builds/Installer-1001703-merged-unsigned.hap (30,007,181 B, SHA-256 F51D39E5AA6A15481A7F8BF520F7A483CF5FF74D5815A32199D5FC1F425B3401)
+- signed HAP:   builds/Installer-1001703-merged-signed.hap (29,941,872 B, SHA-256 655DA569046C471379ADE12212BE326BAF266073E0AB086D5FC07FAD23EDF553)
+- installer versionCode 1001703; runtime payload cacd84f4d72bd562; runtimeHash 15f9082abc55bd1ff6bb7a10eb7ad6b68d91fff1e65063998299b79b4fdf1424
+- source: repo-v030 branch merge-1001703, commit b99c6c0c (parent ca768c20)
+- seal 1001703 matches signed HAP nested templates:
+  harmonios 2282289/5e9ce786/a177f5d4; hmruntime 41176001/f476f039/f324feec;
+  guest 1812700/c2cadc5b/a31915fc; ioscache 203599/c6c88c5b/25711b56.
+- env modules still 1001217.
+
+Token rotation (1001702 -> 1001703):
+- Before upgrade: cli_auth_token 64 hex; cli_auth_version absent; old token sha256 prefix d36c54bce374b8a6.
+- After installing 1001703, installer NOT opened by user: cli_auth_version absent, token still old.
+- Host CLI `harmonios installer update-runtime --device ...`:
+  1) detected 1001703 + missing sidecar, force-stopped/started installer normally; installer rotated token; cli_auth_version=1001703; new token differs from old (64 hex).
+  2) first update-runtime job returned "已收到任务，请先连接本机无线调试" (auth accepted, job created; installer engine HDC connection not ready immediately after forced restart).
+  3) second update-runtime (after installer reconnect) reached 100%: 果易通与运行环境已更新至 vCode 1001703.
+- Old token rejected (see below); new token accepted (positive update-runtime).
+- Note: first-job transient after force-stop is an installer connection timing issue, not an auth failure; host retry on that error is a possible follow-up.
+
+CLI token negative tests (hilog cleared before sequence; current installer PID 35590):
+- no token  cliAction=updateRuntime cliJobId=neg-none  -> "Ignored unauthenticated CLI action" (17:29:43.238)
+- wrong token (64 x 'f') cliAction=updateRuntime      -> "Ignored unauthenticated CLI action" (17:29:44.509)
+- old 1001702 token cliAction=updateRuntime           -> "Ignored unauthenticated CLI action" (17:29:45.742)
+- no token autoInstallIpa /data/local/tmp/negative-test.ipa -> "Ignored unauthenticated autoInstallIpa" (17:29:47.077)
+- no token testApiLevel=25                            -> "Ignored API preflight test override (unauthorized or invalid)" (17:29:48.320)
+- cli_status.json remained lastJob=cli-1798622971761 (ok=true, vCode 1001703); none of neg-* jobs created.
+- Token comparison was done during validation; plaintext token files were deleted after testing.
+
+HDC embedded-server negative tests (host protocol tests):
+- Added in crates/muka_rust_hdc/hdc/src/server.rs:
+  embedded_hdc_rejects_empty_wrong_and_short_tokens
+  embedded_hdc_rejects_first_frame_command_without_handshake
+  embedded_hdc_rejects_invalid_handshake
+  embedded_hdc_accepts_valid_token
+- Command: cargo test -p hdc --lib --no-default-features (offline; temporary manifest stripped optional usb/cli/hdcd deps because crates.io was unreachable)
+- Result: 14 passed; 0 failed (includes 4 new auth tests) in 0.41s.
+- Not performed: device-level raw loopback attack against installer's ephemeral embedded HDC port; protocol tests cover auth paths.
+
+API 26 preflight device validation (device API 26):
+- Normal launch (no override): hilog no "Host API ... below" warning; screenshot preflight_normal.jpeg (installer UI, no dialog).
+- Valid token + testApiLevel=25: hilog "API preflight test override active level=25" and "Host API 25 is below ... (device API 26, test override 25)"; screenshot preflight_sim25.jpeg shows dialog 系统版本过低 / API 25 / 知道了.
+- No token + testApiLevel=25: hilog "Ignored API preflight test override (unauthorized or invalid)"; no Host API warning; screenshot preflight_unauth25.jpeg captured host home (installer UI not foreground at capture); log is authoritative.
+- Normal 1001703 app launch: Preferences PID 75 (from prior 1001702 runtime validation; runtime unchanged; 1001703 CLI update reloaded runtime).
+
+Source commit:
+- Branch merge-1001703; commit b99c6c0c "feat(installer): rotate CLI token and harden preflight"; 8 files, +343/-30; parent ca768c20.
+- Working tree clean (build caches locally excluded).
